@@ -274,8 +274,8 @@
                           <el-button
                             @click="() => {
                               limitForm.isDisabled = stats.is_disabled === 'true'
-                              limitForm.maxTotalRequests = stats.max_total_requests || ''
-                              limitForm.max7dRequests = stats.max_7d_requests || ''
+                              limitForm.maxTotalRequests = stats.max_total_requests ? parseInt(stats.max_total_requests) : null
+                              limitForm.max7dRequests = stats.max_7d_requests ? parseInt(stats.max_7d_requests) : null
                             }"
                           >
                             重置
@@ -348,7 +348,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getAllConfigs, getConfigLogs, getConfigStats, updateConfigLimits } from '../api'
 import * as echarts from 'echarts'
@@ -369,8 +369,8 @@ let chartInstance = null
 
 const limitForm = ref({
   isDisabled: false,
-  maxTotalRequests: '',
-  max7dRequests: ''
+  maxTotalRequests: null,
+  max7dRequests: null
 })
 
 const savingLimits = ref(false)
@@ -502,8 +502,8 @@ const loadStats = async (configId) => {
     stats.value = response.data
     
     limitForm.value.isDisabled = stats.value.is_disabled === 'true'
-    limitForm.value.maxTotalRequests = stats.value.max_total_requests || ''
-    limitForm.value.max7dRequests = stats.value.max_7d_requests || ''
+    limitForm.value.maxTotalRequests = stats.value.max_total_requests ? parseInt(stats.value.max_total_requests) : null
+    limitForm.value.max7dRequests = stats.value.max_7d_requests ? parseInt(stats.value.max_7d_requests) : null
     
     await nextTick()
     initChart()
@@ -518,8 +518,16 @@ const loadStats = async (configId) => {
 const initChart = () => {
   if (!chartRef.value || !stats.value) return
   
+  if (!chartRef.value.offsetHeight || !chartRef.value.offsetWidth) {
+    setTimeout(() => {
+      initChart()
+    }, 100)
+    return
+  }
+  
   if (chartInstance) {
     chartInstance.dispose()
+    chartInstance = null
   }
   
   chartInstance = echarts.init(chartRef.value)
@@ -535,7 +543,8 @@ const initChart = () => {
     grid: {
       left: '3%',
       right: '4%',
-      bottom: '3%',
+      bottom: '15%',
+      top: '10%',
       containLabel: true
     },
     xAxis: {
@@ -543,12 +552,14 @@ const initChart = () => {
       boundaryGap: false,
       data: dates,
       axisLabel: {
-        rotate: 45
+        rotate: 45,
+        interval: 0
       }
     },
     yAxis: {
       type: 'value',
-      minInterval: 1
+      minInterval: 1,
+      min: 0
     },
     series: [
       {
@@ -574,6 +585,14 @@ const initChart = () => {
   }
   
   chartInstance.setOption(option)
+  
+  setTimeout(() => {
+    chartInstance?.resize()
+  }, 50)
+}
+
+const handleResize = () => {
+  chartInstance?.resize()
 }
 
 const updateLimits = async () => {
@@ -588,9 +607,9 @@ const updateLimits = async () => {
   savingLimits.value = true
   try {
     await updateConfigLimits(selectedConfig.value.id, {
-      is_disabled: limitForm.value.isDisabled ? 'true' : 'false',
-      max_total_requests: limitForm.value.maxTotalRequests || null,
-      max_7d_requests: limitForm.value.max7dRequests || null
+      is_disabled: limitForm.value.isDisabled,
+      max_total_requests: limitForm.value.maxTotalRequests,
+      max_7d_requests: limitForm.value.max7dRequests
     })
     
     ElMessage.success('设置已保存')
@@ -641,6 +660,15 @@ watch(activeTab, (newTab) => {
 onMounted(() => {
   loadDbConfigs()
   loadLocalConfigs()
+  window.addEventListener('resize', handleResize)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', handleResize)
+  if (chartInstance) {
+    chartInstance.dispose()
+    chartInstance = null
+  }
 })
 </script>
 

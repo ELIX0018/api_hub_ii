@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
-from typing import Optional, List
+from typing import Optional, List, Union
 import uuid
 import httpx
 import json
@@ -272,9 +272,9 @@ async def get_config_logs(
     return result
 
 class UpdateConfigLimitRequest(BaseModel):
-    is_disabled: Optional[str] = None
-    max_total_requests: Optional[str] = None
-    max_7d_requests: Optional[str] = None
+    is_disabled: Optional[Union[str, bool]] = None
+    max_total_requests: Optional[Union[str, int]] = None
+    max_7d_requests: Optional[Union[str, int]] = None
 
 @app.post("/api/monitor/configs/{config_id}/limits")
 async def update_config_limits(
@@ -287,11 +287,22 @@ async def update_config_limits(
         raise HTTPException(status_code=404, detail="配置不存在")
     
     if request.is_disabled is not None:
-        config.is_disabled = request.is_disabled
+        if isinstance(request.is_disabled, bool):
+            config.is_disabled = "true" if request.is_disabled else "false"
+        else:
+            config.is_disabled = request.is_disabled
+    
     if request.max_total_requests is not None:
-        config.max_total_requests = request.max_total_requests if request.max_total_requests else None
+        if request.max_total_requests:
+            config.max_total_requests = str(request.max_total_requests)
+        else:
+            config.max_total_requests = None
+    
     if request.max_7d_requests is not None:
-        config.max_7d_requests = request.max_7d_requests if request.max_7d_requests else None
+        if request.max_7d_requests:
+            config.max_7d_requests = str(request.max_7d_requests)
+        else:
+            config.max_7d_requests = None
     
     config.updated_at = datetime.utcnow()
     db.commit()
