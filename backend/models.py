@@ -18,6 +18,9 @@ class UserConfig(Base):
     base_url = Column(String(255), nullable=False)
     api_key = Column(String(255), nullable=False)
     proxy_key = Column(String(64), unique=True, index=True, nullable=False)
+    is_disabled = Column(String(10), default="false")
+    max_total_requests = Column(String(20), default=None)
+    max_7d_requests = Column(String(20), default=None)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -33,8 +36,32 @@ class ApiLog(Base):
     response_body = Column(Text)
     created_at = Column(DateTime, default=datetime.utcnow)
 
+def migrate_db():
+    from sqlalchemy import text
+    
+    with engine.connect() as conn:
+        result = conn.execute(text("PRAGMA table_info(user_configs)"))
+        columns = [row[1] for row in result.fetchall()]
+        
+        if 'is_disabled' not in columns:
+            conn.execute(text("ALTER TABLE user_configs ADD COLUMN is_disabled VARCHAR(10) DEFAULT 'false'"))
+            conn.commit()
+        
+        if 'max_total_requests' not in columns:
+            conn.execute(text("ALTER TABLE user_configs ADD COLUMN max_total_requests VARCHAR(20) DEFAULT NULL"))
+            conn.commit()
+        
+        if 'max_7d_requests' not in columns:
+            conn.execute(text("ALTER TABLE user_configs ADD COLUMN max_7d_requests VARCHAR(20) DEFAULT NULL"))
+            conn.commit()
+        
+        if 'updated_at' not in columns:
+            conn.execute(text("ALTER TABLE user_configs ADD COLUMN updated_at DATETIME"))
+            conn.commit()
+
 def init_db():
     Base.metadata.create_all(bind=engine)
+    migrate_db()
 
 def get_db():
     db = SessionLocal()

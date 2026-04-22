@@ -164,6 +164,129 @@
                   </div>
                 </div>
               </el-tab-pane>
+
+              <el-tab-pane label="调用控制" name="control">
+                <div class="control-info">
+                  <div v-if="loadingStats" class="loading-stats">
+                    <el-icon class="is-loading" size="24"><Loading /></el-icon>
+                    <span>加载统计数据中...</span>
+                  </div>
+                  <template v-else-if="stats">
+                    <el-row :gutter="20" class="stats-row">
+                      <el-col :span="12">
+                        <el-card class="stats-card" shadow="hover">
+                          <div class="stats-icon blue">
+                            <el-icon size="28"><DataLine /></el-icon>
+                          </div>
+                          <div class="stats-content">
+                            <div class="stats-value">{{ stats.total_count }}</div>
+                            <div class="stats-label">历史请求总数</div>
+                          </div>
+                        </el-card>
+                      </el-col>
+                      <el-col :span="12">
+                        <el-card class="stats-card" shadow="hover">
+                          <div class="stats-icon green">
+                            <el-icon size="28"><TrendCharts /></el-icon>
+                          </div>
+                          <div class="stats-content">
+                            <div class="stats-value">{{ stats.last_7d_count }}</div>
+                            <div class="stats-label">近7天请求次数</div>
+                          </div>
+                        </el-card>
+                      </el-col>
+                    </el-row>
+
+                    <el-card class="chart-card" shadow="hover">
+                      <template #header>
+                        <div class="chart-header">
+                          <el-icon size="18"><LineChart /></el-icon>
+                          <span>近7天请求趋势</span>
+                        </div>
+                      </template>
+                      <div ref="chartRef" class="chart-container"></div>
+                    </el-card>
+
+                    <el-card class="limits-card" shadow="hover">
+                      <template #header>
+                        <div class="limits-header">
+                          <el-icon size="18"><Lock /></el-icon>
+                          <span>请求限制设置</span>
+                        </div>
+                      </template>
+                      <el-form label-width="140px" class="limits-form">
+                        <el-form-item label="禁用此链接">
+                          <el-switch
+                            v-model="limitForm.isDisabled"
+                            active-text="已禁用"
+                            inactive-text="正常使用"
+                          />
+                          <el-tag v-if="limitForm.isDisabled" type="danger" style="margin-left: 12px">
+                            该链接已被禁用，用户无法使用
+                          </el-tag>
+                        </el-form-item>
+
+                        <el-divider />
+
+                        <el-form-item label="总请求上限">
+                          <div class="limit-input-group">
+                            <el-input-number
+                              v-model="limitForm.maxTotalRequests"
+                              :min="1"
+                              :max="1000000"
+                              placeholder="不限制"
+                              style="width: 200px"
+                            />
+                            <span class="limit-hint">次</span>
+                            <el-tag v-if="stats.max_total_requests && limitForm.maxTotalRequests" type="info" effect="plain">
+                              已使用 {{ stats.current_total_count }} / {{ limitForm.maxTotalRequests }}
+                            </el-tag>
+                          </div>
+                          <div class="form-hint">设置后，达到上限时链接将失效</div>
+                        </el-form-item>
+
+                        <el-form-item label="7天请求上限">
+                          <div class="limit-input-group">
+                            <el-input-number
+                              v-model="limitForm.max7dRequests"
+                              :min="1"
+                              :max="100000"
+                              placeholder="不限制"
+                              style="width: 200px"
+                            />
+                            <span class="limit-hint">次/7天</span>
+                            <el-tag v-if="stats.max_7d_requests && limitForm.max7dRequests" type="info" effect="plain">
+                              近7天已使用 {{ stats.current_7d_count }} / {{ limitForm.max7dRequests }}
+                            </el-tag>
+                          </div>
+                          <div class="form-hint">设置后，7天内达到上限时链接将失效</div>
+                        </el-form-item>
+
+                        <el-form-item>
+                          <el-button
+                            type="primary"
+                            :loading="savingLimits"
+                            @click="updateLimits"
+                            style="width: 120px"
+                          >
+                            保存设置
+                          </el-button>
+                          <el-button
+                            @click="() => {
+                              limitForm.isDisabled = stats.is_disabled === 'true'
+                              limitForm.maxTotalRequests = stats.max_total_requests ? parseInt(stats.max_total_requests) : null
+                              limitForm.max7dRequests = stats.max_7d_requests ? parseInt(stats.max_7d_requests) : null
+                            }"
+                          >
+                            重置
+                          </el-button>
+                        </el-form-item>
+                      </el-form>
+                    </el-card>
+                  </template>
+                  <el-empty v-else description="请先选择一个数据库存储的配置" :image-size="80" />
+                </div>
+              </el-tab-pane>
             </el-tabs>
           </div>
         </el-card>
@@ -225,9 +348,10 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { ElMessage } from 'element-plus'
-import { getAllConfigs, getConfigLogs } from '../api'
+import { getAllConfigs, getConfigLogs, getConfigStats, updateConfigLimits } from '../api'
+import * as echarts from 'echarts'
 
 const dbConfigs = ref([])
 const localConfigs = ref([])
@@ -237,6 +361,19 @@ const loadingLogs = ref(false)
 const activeTab = ref('basic')
 const logDetailVisible = ref(false)
 const selectedLog = ref(null)
+
+const stats = ref(null)
+const loadingStats = ref(false)
+const chartRef = ref(null)
+let chartInstance = null
+
+const limitForm = ref({
+  isDisabled: false,
+  maxTotalRequests: null,
+  max7dRequests: null
+})
+
+const savingLimits = ref(false)
 
 const PROVIDER_NAMES = {
   openai: 'OpenAI',
@@ -357,9 +494,137 @@ const loadLogs = async (configId) => {
   }
 }
 
+const loadStats = async (configId) => {
+  if (!configId) return
+  loadingStats.value = true
+  try {
+    const response = await getConfigStats(configId)
+    stats.value = response.data
+    
+    limitForm.value.isDisabled = stats.value.is_disabled === 'true'
+    limitForm.value.maxTotalRequests = stats.value.max_total_requests ? parseInt(stats.value.max_total_requests) : null
+    limitForm.value.max7dRequests = stats.value.max_7d_requests ? parseInt(stats.value.max_7d_requests) : null
+    
+    await nextTick()
+    initChart()
+  } catch (error) {
+    console.error('加载统计数据失败:', error)
+    stats.value = null
+  } finally {
+    loadingStats.value = false
+  }
+}
+
+const initChart = () => {
+  if (!chartRef.value || !stats.value) return
+  
+  if (!chartRef.value.offsetHeight || !chartRef.value.offsetWidth) {
+    setTimeout(() => {
+      initChart()
+    }, 100)
+    return
+  }
+  
+  if (chartInstance) {
+    chartInstance.dispose()
+    chartInstance = null
+  }
+  
+  chartInstance = echarts.init(chartRef.value)
+  
+  const dates = stats.value.daily_stats.map(item => item.date)
+  const counts = stats.value.daily_stats.map(item => item.count)
+  
+  const option = {
+    tooltip: {
+      trigger: 'axis',
+      formatter: '{b}<br/>请求次数: {c}'
+    },
+    grid: {
+      left: '3%',
+      right: '4%',
+      bottom: '15%',
+      top: '10%',
+      containLabel: true
+    },
+    xAxis: {
+      type: 'category',
+      boundaryGap: false,
+      data: dates,
+      axisLabel: {
+        rotate: 45,
+        interval: 0
+      }
+    },
+    yAxis: {
+      type: 'value',
+      minInterval: 1,
+      min: 0
+    },
+    series: [
+      {
+        name: '请求次数',
+        type: 'line',
+        smooth: true,
+        data: counts,
+        areaStyle: {
+          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+            { offset: 0, color: 'rgba(64, 158, 255, 0.3)' },
+            { offset: 1, color: 'rgba(64, 158, 255, 0.05)' }
+          ])
+        },
+        lineStyle: {
+          color: '#409EFF',
+          width: 2
+        },
+        itemStyle: {
+          color: '#409EFF'
+        }
+      }
+    ]
+  }
+  
+  chartInstance.setOption(option)
+  
+  setTimeout(() => {
+    chartInstance?.resize()
+  }, 50)
+}
+
+const handleResize = () => {
+  chartInstance?.resize()
+}
+
+const updateLimits = async () => {
+  if (!selectedConfig.value) return
+  
+  const matchingDbConfig = dbConfigs.value.find(c => c.id === selectedConfig.value.id)
+  if (!matchingDbConfig) {
+    ElMessage.warning('只有数据库存储的配置才能设置限制')
+    return
+  }
+  
+  savingLimits.value = true
+  try {
+    await updateConfigLimits(selectedConfig.value.id, {
+      is_disabled: limitForm.value.isDisabled,
+      max_total_requests: limitForm.value.maxTotalRequests,
+      max_7d_requests: limitForm.value.max7dRequests
+    })
+    
+    ElMessage.success('设置已保存')
+    await loadStats(selectedConfig.value.id)
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || '保存失败')
+  } finally {
+    savingLimits.value = false
+  }
+}
+
 const selectConfig = (config) => {
   selectedConfig.value = config
   activeTab.value = 'basic'
+  stats.value = null
   
   const matchingDbConfig = dbConfigs.value.find(c => c.id === config.id)
   if (matchingDbConfig) {
@@ -383,9 +648,27 @@ const copyToClipboard = async (text) => {
   }
 }
 
+watch(activeTab, (newTab) => {
+  if (newTab === 'control' && selectedConfig.value) {
+    const matchingDbConfig = dbConfigs.value.find(c => c.id === selectedConfig.value.id)
+    if (matchingDbConfig) {
+      loadStats(matchingDbConfig.id)
+    }
+  }
+})
+
 onMounted(() => {
   loadDbConfigs()
   loadLocalConfigs()
+  window.addEventListener('resize', handleResize)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', handleResize)
+  if (chartInstance) {
+    chartInstance.dispose()
+    chartInstance = null
+  }
 })
 </script>
 
@@ -662,5 +945,119 @@ onMounted(() => {
 
 :deep(.el-descriptions__content) {
   padding-left: 16px;
+}
+
+.control-info {
+  padding: 10px 0;
+}
+
+.loading-stats {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 60px;
+  gap: 12px;
+  color: #909399;
+}
+
+.stats-row {
+  margin-bottom: 20px;
+}
+
+.stats-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 20px;
+  border-radius: 12px;
+}
+
+.stats-icon {
+  width: 60px;
+  height: 60px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.stats-icon.blue {
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: white;
+}
+
+.stats-icon.green {
+  background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%);
+  color: white;
+}
+
+.stats-content {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stats-value {
+  font-size: 28px;
+  font-weight: 700;
+  color: #303133;
+}
+
+.stats-label {
+  font-size: 14px;
+  color: #909399;
+}
+
+.chart-card {
+  margin-bottom: 20px;
+  border-radius: 12px;
+}
+
+.chart-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.chart-container {
+  height: 300px;
+  width: 100%;
+}
+
+.limits-card {
+  border-radius: 12px;
+}
+
+.limits-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.limits-form {
+  padding: 10px 0;
+}
+
+.limit-input-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.limit-hint {
+  color: #909399;
+  font-size: 14px;
+}
+
+.form-hint {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #909399;
 }
 </style>
