@@ -7,7 +7,7 @@ from typing import Optional, List
 import uuid
 import httpx
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 import secrets
 from models import get_db, UserConfig, ApiLog, init_db
 
@@ -64,6 +64,13 @@ async def create_config(
     request: CreateConfigRequest,
     db: Session = Depends(get_db)
 ):
+    existing_by_api_key = db.query(UserConfig).filter(
+        UserConfig.api_key == request.api_key
+    ).first()
+
+    if existing_by_api_key:
+        raise HTTPException(status_code=400, detail="该API密钥已存在，请勿重复提交")
+    
     existing = db.query(UserConfig).filter(
         UserConfig.provider == request.provider,
         UserConfig.base_url == request.base_url,
@@ -158,7 +165,10 @@ async def get_all_configs(db: Session = Depends(get_db)):
             "provider": config.provider,
             "base_url": config.base_url,
             "created_at": config.created_at.isoformat() if config.created_at else None,
-            "proxy_key": config.proxy_key
+            "proxy_key": config.proxy_key,
+            "is_disabled": config.is_disabled,
+            "max_total_requests": config.max_total_requests,
+            "max_7d_requests": config.max_7d_requests
         }
         for config in configs
     ]
@@ -261,6 +271,113 @@ async def get_config_logs(
     
     return result
 
+class UpdateConfigLimitRequest(BaseModel):
+    is_disabled: Optional[str] = None
+    max_total_requests: Optional[str] = None
+    max_7d_requests: Optional[str] = None
+
+@app.post("/api/monitor/configs/{config_id}/limits")
+async def update_config_limits(
+    config_id: str,
+    request: UpdateConfigLimitRequest,
+    db: Session = Depends(get_db)
+):
+    config = db.query(UserConfig).filter(UserConfig.id == config_id).first()
+    if not config:
+        raise HTTPException(status_code=404, detail="配置不存在")
+    
+    if request.is_disabled is not None:
+        config.is_disabled = request.is_disabled
+    if request.max_total_requests is not None:
+        config.max_total_requests = request.max_total_requests if request.max_total_requests else None
+    if request.max_7d_requests is not None:
+        config.max_7d_requests = request.max_7d_requests if request.max_7d_requests else None
+    
+    config.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(config)
+    
+    return {
+        "id": config.id,
+        "is_disabled": config.is_disabled,
+        "max_total_requests": config.max_total_requests,
+        "max_7d_requests": config.max_7d_requests
+    }
+
+@app.get("/api/monitor/configs/{config_id}/stats")
+async def get_config_stats(
+    config_id: str,
+    db: Session = Depends(get_db)
+):
+    config = db.query(UserConfig).filter(UserConfig.id == config_id).first()
+    if not config:
+        raise HTTPException(status_code=404, detail="配置不存在")
+    
+    total_count = db.query(ApiLog).filter(
+        ApiLog.user_config_id == config_id
+    ).count()
+    
+    seven_days_ago = datetime.utcnow() - timedelta(days=7)
+    last_7d_count = db.query(ApiLog).filter(
+        ApiLog.user_config_id == config_id,
+        ApiLog.created_at >= seven_days_ago
+    ).count()
+    
+    daily_stats = []
+    for i in range(6, -1, -1):
+        date = datetime.utcnow() - timedelta(days=i)
+        date_start = datetime(date.year, date.month, date.day, 0, 0, 0)
+        date_end = datetime(date.year, date.month, date.day, 23, 59, 59)
+        
+        count = db.query(ApiLog).filter(
+            ApiLog.user_config_id == config_id,
+            ApiLog.created_at >= date_start,
+            ApiLog.created_at <= date_end
+        ).count()
+        
+        daily_stats.append({
+            "date": date.strftime("%Y-%m-%d"),
+            "count": count
+        })
+    
+    current_7d_count = last_7d_count
+    current_total_count = total_count
+    
+    return {
+        "total_count": total_count,
+        "last_7d_count": last_7d_count,
+        "daily_stats": daily_stats,
+        "current_7d_count": current_7d_count,
+        "current_total_count": current_total_count,
+        "is_disabled": config.is_disabled,
+        "max_total_requests": config.max_total_requests,
+        "max_7d_requests": config.max_7d_requests
+    }
+
+def check_request_limits(config: UserConfig, db: Session) -> tuple[bool, str]:
+    if config.is_disabled == "true":
+        return False, "会话已禁用，请联系管理员"
+    
+    if config.max_total_requests and config.max_total_requests.isdigit():
+        max_total = int(config.max_total_requests)
+        total_count = db.query(ApiLog).filter(
+            ApiLog.user_config_id == config.id
+        ).count()
+        if total_count >= max_total:
+            return False, "会话达到上限，请联系管理员"
+    
+    if config.max_7d_requests and config.max_7d_requests.isdigit():
+        max_7d = int(config.max_7d_requests)
+        seven_days_ago = datetime.utcnow() - timedelta(days=7)
+        last_7d_count = db.query(ApiLog).filter(
+            ApiLog.user_config_id == config.id,
+            ApiLog.created_at >= seven_days_ago
+        ).count()
+        if last_7d_count >= max_7d:
+            return False, "会话达到上限，请联系管理员"
+    
+    return True, ""
+
 def build_target_url(base_url: str, request_path: str) -> str:
     """
     智能构建目标URL，避免重复的路径前缀
@@ -301,6 +418,10 @@ async def proxy_request(
     request_key = extract_authorization(request)
     if request_key != config.proxy_key:
         raise HTTPException(status_code=401, detail="密钥无效")
+    
+    allowed, message = check_request_limits(config, db)
+    if not allowed:
+        raise HTTPException(status_code=403, detail=message)
 
     target_url = build_target_url(config.base_url, path)
     
