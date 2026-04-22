@@ -176,7 +176,7 @@
                       <el-col :span="12">
                         <el-card class="stats-card" shadow="hover">
                           <div class="stats-icon blue">
-                            <el-icon size="28"><DataLine /></el-icon>
+                            <el-icon size="28"><Coin /></el-icon>
                           </div>
                           <div class="stats-content">
                             <div class="stats-value">{{ stats.total_count }}</div>
@@ -187,7 +187,7 @@
                       <el-col :span="12">
                         <el-card class="stats-card" shadow="hover">
                           <div class="stats-icon green">
-                            <el-icon size="28"><TrendCharts /></el-icon>
+                            <el-icon size="28"><PieChart /></el-icon>
                           </div>
                           <div class="stats-content">
                             <div class="stats-value">{{ stats.last_7d_count }}</div>
@@ -200,7 +200,7 @@
                     <el-card class="chart-card" shadow="hover">
                       <template #header>
                         <div class="chart-header">
-                          <el-icon size="18"><LineChart /></el-icon>
+                          <el-icon size="18"><Picture /></el-icon>
                           <span>近7天请求趋势</span>
                         </div>
                       </template>
