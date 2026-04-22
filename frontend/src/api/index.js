@@ -57,4 +57,12 @@ export const getLogDetail = (logId) => {
   return api.get(`/monitor/logs/${logId}`)
 }
 
+export const getConfigStats = (configId) => {
+  return api.get(`/monitor/configs/${configId}/stats`)
+}
+
+export const updateConfigLimits = (configId, data) => {
+  return api.post(`/monitor/configs/${configId}/limits`, data)
+}
+
 export default api
